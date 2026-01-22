@@ -1,0 +1,12 @@
+{
+  "name": "fit-hub",
+  "version": "1.0.0",
+  "description": "Fit Hub leader dashboard",
+  "private": true,
+  "scripts": {
+    "dev": "npx serve public"
+  },
+  "dependencies": {
+    "pg": "^8.13.1"
+  }
+}
