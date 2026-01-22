@@ -10,8 +10,8 @@ exports.handler = async (event) => {
     return jsonResponse(405, { ok: false, error: "Method not allowed" });
   }
 
-  const teamId = event.queryStringParameters?.teamId;
-  if (!teamId) {
+  const qsTeamId = event.queryStringParameters?.teamId;
+  if (!qsTeamId) {
     return jsonResponse(400, { ok: false, error: "teamId is required" });
   }
 
@@ -19,6 +19,11 @@ exports.handler = async (event) => {
   const name = body.name?.trim();
   if (!name) {
     return jsonResponse(400, { ok: false, error: "name is required" });
+  }
+
+  const teamId = (qsTeamId === "all" ? body.teamId : qsTeamId);
+  if (!teamId || teamId === "all") {
+    return jsonResponse(400, { ok: false, error: "Valid teamId is required" });
   }
 
   const active = typeof body.active === "boolean" ? body.active : true;
@@ -30,7 +35,7 @@ exports.handler = async (event) => {
       const { rows } = await client.query(
         `INSERT INTO members (team_id, name, active, email, phone)
          VALUES ($1, $2, $3, $4, $5)
-         RETURNING id, name, active, email, phone`,
+         RETURNING id, team_id, name, active, email, phone`,
         [teamId, name, active, email, phone]
       );
       return rows[0];

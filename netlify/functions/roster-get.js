@@ -12,8 +12,16 @@ exports.handler = async (event) => {
 
   try {
     const members = await withClient(async (client) => {
+      if (teamId === "all") {
+        const { rows } = await client.query(
+          `SELECT id, team_id, name, active, email, phone
+           FROM members
+           ORDER BY created_at ASC`
+        );
+        return rows;
+      }
       const { rows } = await client.query(
-        `SELECT id, name, active, email, phone
+        `SELECT id, team_id, name, active, email, phone
          FROM members
          WHERE team_id = $1
          ORDER BY created_at ASC`,

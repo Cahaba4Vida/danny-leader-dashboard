@@ -392,3 +392,10 @@ details.diagnostics > summary {
 .toast button.toast-close{background:transparent;border:0;color:#94a3b8;font-size:16px;line-height:1;cursor:pointer;padding:2px 6px;border-radius:10px;}
 .toast button.toast-close:hover{color:#e2e8f0;background:rgba(148,163,184,.12);}
 @media (max-width: 520px){.toast-container{left:12px;right:12px;top:12px;max-width:unset;}}
+
+
+.small {
+  padding: 8px 12px;
+  font-size: 12px;
+  border-radius: 10px;
+}

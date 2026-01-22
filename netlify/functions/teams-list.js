@@ -10,7 +10,12 @@ exports.handler = async (event) => {
       const { rows } = await client.query(
         "SELECT id, name FROM teams ORDER BY name ASC"
       );
-      return rows;
+      let rows2 = rows;
+      // Ensure virtual 'all' team exists for UI aggregation even if migration not applied.
+      if (!rows2.find((r) => r.id === "all")) {
+        rows2 = [{ id: "all", name: "All Teams" }, ...rows2];
+      }
+      return rows2;
     });
 
     return jsonResponse(200, { ok: true, teams });

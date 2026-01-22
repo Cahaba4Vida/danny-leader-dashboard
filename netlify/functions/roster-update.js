@@ -27,6 +27,14 @@ const buildUpdate = (body) => {
     const phone = body.phone?.trim();
     setField("phone", phone || null);
   }
+  if (body.teamId !== undefined) {
+    const teamId = body.teamId;
+    if (!teamId || teamId === "all") {
+      // ignore invalid teamId; caller should validate
+    } else {
+      setField("team_id", teamId);
+    }
+  }
 
   setField("updated_at", new Date());
 
@@ -37,7 +45,7 @@ exports.handler = async (event) => {
   const authError = requireAdmin(event);
   if (authError) return authError;
 
-  if (event.httpMethod !== "PUT") {
+  if (event.httpMethod !== "PUT" && event.httpMethod !== "PATCH") {
     return jsonResponse(405, { ok: false, error: "Method not allowed" });
   }
 
@@ -58,7 +66,7 @@ exports.handler = async (event) => {
         `UPDATE members
          SET ${fields.join(", ")}
          WHERE id = $${values.length + 1}
-         RETURNING id, name, active, email, phone`,
+         RETURNING id, team_id, name, active, email, phone`,
         [...values, memberId]
       );
       return rows[0];

@@ -351,20 +351,13 @@ const setRosterPanelOpen = (open) => {
   elements.toggleRoster.textContent = open ? "Hide roster editor" : "Edit roster";
 };
 
+const escapeHtml = (str) =>
+  String(str).replace(/[&<>"']/g, (s) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[s]));
+
 const renderRosterList = async () => {
   elements.rosterList.innerHTML = "";
 
-  if (state.teamId === "all") {
-    elements.rosterList.innerHTML = `<div class="muted">Roster editing is disabled in All Teams view. Select a specific team.</div>`;
-    elements.saveRoster.disabled = true;
-    elements.addMember.disabled = true;
-    elements.newMemberName.disabled = true;
-    elements.newMemberEmail.disabled = true;
-    elements.newMemberPhone.disabled = true;
-    elements.newMemberTeam.disabled = true;
-    return;
-  }
-
+  // Roster editing is allowed in All Teams view (team can be assigned per member).
   elements.saveRoster.disabled = false;
   elements.addMember.disabled = false;
   elements.newMemberName.disabled = false;
@@ -372,8 +365,20 @@ const renderRosterList = async () => {
   elements.newMemberPhone.disabled = false;
   elements.newMemberTeam.disabled = false;
 
+  // When viewing a specific team, only show those members.
+  const teamFilter = state.teamId && state.teamId !== "all" ? state.teamId : null;
+
   const filter = (elements.rosterFilter.value || "").trim().toLowerCase();
-  const filtered = (state.members || []).filter((m) => !filter || (m.name || "").toLowerCase().includes(filter));
+  const filtered = (state.members || []).filter((m) => {
+    if (teamFilter && m.team_id !== teamFilter) return false;
+    if (!filter) return true;
+    return (m.name || "").toLowerCase().includes(filter);
+  });
+
+  const teamOptionsHtml = (state.teams || [])
+    .filter((t) => t.id !== "all")
+    .map((t) => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.name)}</option>`)
+    .join("");
 
   filtered.forEach((m) => {
     const card = document.createElement("div");
@@ -392,8 +397,21 @@ const renderRosterList = async () => {
         <input class="text" data-field="email" placeholder="email" value="${escapeHtml(m.email || "")}" />
         <input class="text" data-field="phone" placeholder="phone" value="${escapeHtml(m.phone || "")}" />
       </div>
+      <div class="member-row">
+        <label class="muted" style="min-width:120px;">Team</label>
+        <select class="text" data-field="team_id">${teamOptionsHtml}</select>
+        <button class="danger small" type="button" data-action="delete">Delete</button>
+      </div>
       <div class="muted mono">ID: ${m.id}</div>
     `;
+
+    const teamSelect = card.querySelector('select[data-field="team_id"]');
+    if (teamSelect) {
+      teamSelect.value = m.team_id || (state.teams.find((t) => t.id !== "all")?.id || "");
+      teamSelect.addEventListener("change", () => {
+        m.team_id = teamSelect.value;
+      });
+    }
 
     // attach inputs
     card.querySelectorAll("input").forEach((input) => {
@@ -411,12 +429,27 @@ const renderRosterList = async () => {
       });
     });
 
+    const delBtn = card.querySelector('button[data-action="delete"]');
+    if (delBtn) {
+      delBtn.addEventListener("click", async () => {
+        const ok = confirm(`Delete ${m.name || "this member"}? This cannot be undone.`);
+        if (!ok) return;
+        const { status, payload } = await apiFetch(`/api/roster-delete`, { method: "DELETE", body: { memberId: m.id } });
+        if (status !== 200 || !payload?.ok) {
+          setToast("Delete failed");
+          return;
+        }
+        // Remove locally
+        state.members = (state.members || []).filter((x) => x.id !== m.id);
+        await renderRosterList();
+        renderRosterDisplay();
+      });
+    }
+
     elements.rosterList.appendChild(card);
   });
 };
 
-const escapeHtml = (str) =>
-  String(str).replace(/[&<>"']/g, (s) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[s]));
 
 const renderWeeklyTasks = () => {
   elements.weeklyTasks.innerHTML = "";
@@ -704,7 +737,7 @@ const saveWeek = async () => {
 };
 
 const loadRosterForEditing = async () => {
-  if (!state.teamId || state.teamId === "all") {
+  if (!state.teamId) {
     await renderRosterList();
     return;
   }
@@ -729,13 +762,12 @@ const loadRosterForEditing = async () => {
 };
 
 const saveRoster = async () => {
-  if (state.teamId === "all") return;
-
   // Save roster changes (update existing only) - create uses roster-save via Add button.
   const updates = [];
   (state.members || []).forEach((m) => {
+    // In a specific team view, allow moving a member to a different team (they will disappear after refresh).
     updates.push(
-      apiFetch(`/api/roster-update?teamId=${encodeURIComponent(state.teamId)}`, {
+      apiFetch(`/api/roster-update`, {
         method: "PATCH",
         body: {
           memberId: m.id,
@@ -743,6 +775,7 @@ const saveRoster = async () => {
           email: (m.email || "").trim(),
           phone: (m.phone || "").trim(),
           active: Boolean(m.active),
+          teamId: m.team_id,
         },
       })
     );
@@ -757,13 +790,19 @@ const saveRoster = async () => {
     setToast("Roster saved");
   }
 
+  // Reload to reflect team moves / ordering.
+  if (state.teamId === "all") {
+    await loadRosterForEditing();
+    await renderRosterList();
+    renderRosterDisplay();
+    return;
+  }
   // reload week data to ensure we keep aligned members order
   await loadWeekData(true);
   await renderRosterList();
 };
 
 const addMember = async () => {
-  if (state.teamId === "all") return;
   const name = (elements.newMemberName.value || "").trim();
   if (!name) return setToast("Name required");
   const email = (elements.newMemberEmail.value || "").trim();
@@ -827,10 +866,29 @@ const bindEvents = () => {
   elements.teamSelect.addEventListener("change", async () => {
     state.teamId = elements.teamSelect.value;
     state.cache.clear();
+
+    // Always refresh roster (All Teams supported)
+    await loadRosterForEditing();
+
+    if (state.teamId === "all") {
+      // Disable week-specific panels in All Teams view
+      state.isoWeek = null;
+      state.weeks = [];
+      state.weekUpdatedAt = null;
+      state.weekTasks = [];
+      state.taskAttendance = {};
+      elements.isoWeek.textContent = "";
+      elements.saveWeek.disabled = true;
+      setWeekStatus("Select a specific team to edit weekly data.");
+      renderAll();
+      await renderRosterList();
+      return;
+    }
+
+    elements.saveWeek.disabled = false;
     await loadWeeks();
     state.isoWeek = getISOWeekKey(new Date());
     elements.isoWeek.textContent = state.isoWeek;
-    await loadRosterForEditing();
     await loadWeekData(true);
   });
 
