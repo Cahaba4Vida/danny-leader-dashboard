@@ -338,9 +338,11 @@ const renderAll = () => {
 };
 
 const renderRosterDisplay = () => {
-  const activeCount = (state.members || []).filter((m) => m.active).length;
-  elements.teamRosterTitle.textContent = state.teamId === "all" ? "All Teams" : (state.teams.find((t) => t.id === state.teamId)?.name || "Roster");
-  elements.teamRosterDisplay.textContent = `${activeCount} active / ${(state.members || []).length} total`;
+  const total = (state.members || []).length;
+  const shown = state.teamId && state.teamId !== "all" ? (state.members || []).filter((m) => m.team_id === state.teamId).length : total;
+  elements.teamRosterTitle.textContent =
+    state.teamId === "all" ? "All Teams" : (state.teams.find((t) => t.id === state.teamId)?.name || "Roster");
+  elements.teamRosterDisplay.textContent = state.teamId === "all" ? `${shown} members` : `${shown} shown / ${total} total`;
 };
 
 let rosterPanelOpen = true;
@@ -386,23 +388,24 @@ const renderRosterList = async () => {
     card.dataset.memberId = m.id;
 
     card.innerHTML = `
-      <div class="member-row">
+      <div class="member-card-header">
         <input class="text" data-field="name" value="${escapeHtml(m.name || "")}" />
-        <label class="toggle">
-          <input type="checkbox" data-field="active" ${m.active ? "checked" : ""} />
-          <span>Active</span>
-        </label>
+        <div class="row" style="justify-content:flex-end; gap:8px;">
+          <button class="small" type="button" data-action="toggle">Expand</button>
+          <button class="danger small" type="button" data-action="delete">Delete</button>
+        </div>
       </div>
-      <div class="member-row">
-        <input class="text" data-field="email" placeholder="email" value="${escapeHtml(m.email || "")}" />
-        <input class="text" data-field="phone" placeholder="phone" value="${escapeHtml(m.phone || "")}" />
+      <div class="member-card-body" style="display:none;">
+        <div class="row" style="justify-content:flex-start;">
+          <input class="text" data-field="email" placeholder="email" value="${escapeHtml(m.email || "")}" />
+          <input class="text" data-field="phone" placeholder="phone" value="${escapeHtml(m.phone || "")}" />
+        </div>
+        <div class="row" style="justify-content:flex-start;">
+          <label class="muted" style="min-width:120px;">Team</label>
+          <select class="text" data-field="team_id">${teamOptionsHtml}</select>
+        </div>
+        <div class="muted mono">ID: ${m.id}</div>
       </div>
-      <div class="member-row">
-        <label class="muted" style="min-width:120px;">Team</label>
-        <select class="text" data-field="team_id">${teamOptionsHtml}</select>
-        <button class="danger small" type="button" data-action="delete">Delete</button>
-      </div>
-      <div class="muted mono">ID: ${m.id}</div>
     `;
 
     const teamSelect = card.querySelector('select[data-field="team_id"]');
@@ -417,19 +420,22 @@ const renderRosterList = async () => {
     card.querySelectorAll("input").forEach((input) => {
       input.addEventListener("input", () => {
         const field = input.dataset.field;
-        if (field === "active") {
-          m.active = input.checked;
-        } else {
-          m[field] = input.value;
-        }
-      });
-      input.addEventListener("change", () => {
-        const field = input.dataset.field;
-        if (field === "active") m.active = input.checked;
+        m[field] = input.value;
       });
     });
 
+    const toggleBtn = card.querySelector('button[data-action="toggle"]');
+    const bodyEl = card.querySelector(".member-card-body");
+    if (toggleBtn && bodyEl) {
+      toggleBtn.addEventListener("click", () => {
+        const isOpen = bodyEl.style.display !== "none";
+        bodyEl.style.display = isOpen ? "none" : "grid";
+        toggleBtn.textContent = isOpen ? "Expand" : "Collapse";
+      });
+    }
+
     const delBtn = card.querySelector('button[data-action="delete"]');
+ = card.querySelector('button[data-action="delete"]');
     if (delBtn) {
       delBtn.addEventListener("click", async () => {
         const ok = confirm(`Delete ${m.name || "this member"}? This cannot be undone.`);
@@ -774,7 +780,6 @@ const saveRoster = async () => {
           name: (m.name || "").trim(),
           email: (m.email || "").trim(),
           phone: (m.phone || "").trim(),
-          active: Boolean(m.active),
           teamId: m.team_id,
         },
       })
