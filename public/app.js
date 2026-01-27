@@ -10,7 +10,10 @@ const state = {
   isoWeek: null,
   weeks: [],
   weekUpdatedAt: null,
-  members: [],
+  // Universal roster (all individuals across teams)
+  rosterMembers: [],
+  // Members for the currently selected team/week context
+  weekMembers: [],
   weekTasks: [],
   taskAttendance: {},
   cache: new Map(), // key: `${teamId}:${isoWeek}`
@@ -84,7 +87,6 @@ const elements = {
   isoWeek: document.getElementById("iso-week"),
   saveWeek: document.getElementById("save-week"),
   saveRoster: document.getElementById("save-roster"),
-  toggleRoster: document.getElementById("toggle-roster"),
   rosterFilter: document.getElementById("roster-filter"),
   rosterList: document.getElementById("roster-list"),
   newMemberName: document.getElementById("new-member-name"),
@@ -92,8 +94,6 @@ const elements = {
   newMemberPhone: document.getElementById("new-member-phone"),
   newMemberTeam: document.getElementById("new-member-team"),
   addMember: document.getElementById("add-member"),
-  teamRosterTitle: document.getElementById("team-roster-title"),
-  teamRosterDisplay: document.getElementById("team-roster-display"),
   weekStatus: document.getElementById("week-status"),
   memberFilter: document.getElementById("member-filter"),
   weeklyTasks: document.getElementById("weekly-tasks"),
@@ -316,12 +316,12 @@ const loadWeekData = async (useNetwork = false) => {
   }
 
   state.weekUpdatedAt = payload.weekUpdatedAt || null;
-  state.members = payload.members || [];
+  state.weekMembers = payload.members || [];
   state.weekTasks = payload.weekTasks || [];
   state.taskAttendance = payload.taskAttendance || {};
   state.cache.set(cacheKey, {
     weekUpdatedAt: state.weekUpdatedAt,
-    members: state.members,
+    weekMembers: state.weekMembers,
     weekTasks: state.weekTasks,
     taskAttendance: state.taskAttendance,
   });
@@ -331,26 +331,16 @@ const loadWeekData = async (useNetwork = false) => {
 };
 
 const renderAll = () => {
-  renderRosterDisplay();
+  // Roster is always universal (all members), independent of selected team/week context.
   renderWeeklyTasks();
   renderMembersPanel();
   setDiagnostics();
 };
 
-const renderRosterDisplay = () => {
-  const total = (state.members || []).length;
-  const shown = state.teamId && state.teamId !== "all" ? (state.members || []).filter((m) => m.team_id === state.teamId).length : total;
-  elements.teamRosterTitle.textContent =
-    state.teamId === "all" ? "All Teams" : (state.teams.find((t) => t.id === state.teamId)?.name || "Roster");
-  elements.teamRosterDisplay.textContent = state.teamId === "all" ? `${shown} members` : `${shown} shown / ${total} total`;
-};
-
-let rosterPanelOpen = true;
-const setRosterPanelOpen = (open) => {
-  rosterPanelOpen = open;
-  elements.rosterList.style.display = open ? "block" : "none";
-  elements.saveRoster.style.display = open ? "inline-flex" : "none";
-  elements.toggleRoster.textContent = open ? "Hide roster editor" : "Edit roster";
+// Roster panel is always visible.
+const setRosterPanelOpen = () => {
+  if (elements.rosterList) elements.rosterList.style.display = "block";
+  if (elements.saveRoster) elements.saveRoster.style.display = "inline-flex";
 };
 
 const escapeHtml = (str) =>
@@ -367,12 +357,8 @@ const renderRosterList = async () => {
   elements.newMemberPhone.disabled = false;
   elements.newMemberTeam.disabled = false;
 
-  // When viewing a specific team, only show those members.
-  const teamFilter = state.teamId && state.teamId !== "all" ? state.teamId : null;
-
   const filter = (elements.rosterFilter.value || "").trim().toLowerCase();
-  const filtered = (state.members || []).filter((m) => {
-    if (teamFilter && m.team_id !== teamFilter) return false;
+  const filtered = (state.rosterMembers || []).filter((m) => {
     if (!filter) return true;
     return (m.name || "").toLowerCase().includes(filter);
   });
@@ -435,7 +421,6 @@ const renderRosterList = async () => {
     }
 
     const delBtn = card.querySelector('button[data-action="delete"]');
- = card.querySelector('button[data-action="delete"]');
     if (delBtn) {
       delBtn.addEventListener("click", async () => {
         const ok = confirm(`Delete ${m.name || "this member"}? This cannot be undone.`);
@@ -446,9 +431,9 @@ const renderRosterList = async () => {
           return;
         }
         // Remove locally
-        state.members = (state.members || []).filter((x) => x.id !== m.id);
+        state.rosterMembers = (state.rosterMembers || []).filter((x) => x.id !== m.id);
         await renderRosterList();
-        renderRosterDisplay();
+        // Universal roster: no per-team roster summary to update.
       });
     }
 
@@ -481,13 +466,14 @@ const renderWeeklyTasks = () => {
     card.className = "task-card";
 
     const attendance = state.taskAttendance?.[task.id] || {};
-    const activeMembers = (state.members || []).filter((m) => m.active);
+    const activeMembers = (state.weekMembers || []).filter((m) => m.active);
     const attendedCount = activeMembers.filter((m) => attendance[m.id]?.attended).length;
 
     card.innerHTML = `
       <div class="member-row">
         <input class="text" data-field="label" value="${escapeHtml(task.label || "")}" />
         <span class="pill">${attendedCount}/${activeMembers.length} attended</span>
+        <button type="button" class="secondary mark-team">Mark team</button>
       </div>
       <div class="member-row">
         <input class="text" data-field="category" placeholder="category" value="${escapeHtml(task.category || "")}" />
@@ -507,6 +493,28 @@ const renderWeeklyTasks = () => {
     });
 
     const attendWrap = card.querySelector(".attendance");
+    // Bulk attendance: mark entire selected team as attended for this task
+    const markBtn = card.querySelector(".mark-team");
+    if (markBtn) {
+      markBtn.addEventListener("click", () => {
+        const members = (state.weekMembers || []).filter((m) => m.active);
+        if (members.length === 0) return;
+        state.taskAttendance = state.taskAttendance || {};
+        if (!state.taskAttendance[task.id]) state.taskAttendance[task.id] = {};
+        members.forEach((m) => {
+          if (!state.taskAttendance[task.id][m.id]) state.taskAttendance[task.id][m.id] = {};
+          state.taskAttendance[task.id][m.id].attended = true;
+        });
+
+        // Update UI in-place (no full rerender)
+        attendWrap.querySelectorAll('input[type="checkbox"][data-member-id]').forEach((cb) => {
+          cb.checked = true;
+        });
+        const pill = card.querySelector(".pill");
+        if (pill) pill.textContent = `${members.length}/${members.length} attended`;
+      });
+    }
+
     activeMembers.forEach((m) => {
       const row = document.createElement("label");
       row.className = "toggle";
@@ -546,7 +554,7 @@ const renderMembersPanel = () => {
   elements.membersPanel.innerHTML = "";
 
   const filter = (elements.memberFilter.value || "").trim().toLowerCase();
-  const list = (state.members || []).filter((m) => !filter || (m.name || "").toLowerCase().includes(filter));
+  const list = (state.weekMembers || []).filter((m) => !filter || (m.name || "").toLowerCase().includes(filter));
 
   if (list.length === 0) {
     elements.membersPanel.innerHTML = `<div class="muted">No matching individuals.</div>`;
@@ -673,7 +681,7 @@ const renderMembersPanel = () => {
 
 const collectRoleplaysForSave = () => {
   const all = [];
-  (state.members || []).forEach((m) => {
+  (state.weekMembers || []).forEach((m) => {
     (m.roleplays || []).forEach((rp) => {
       all.push({
         memberId: m.id,
@@ -694,7 +702,7 @@ const saveWeek = async () => {
   elements.saveWeek.disabled = true;
   setWeekStatus("Saving...");
 
-  const membersPayload = (state.members || []).map((m) => ({
+  const membersPayload = (state.weekMembers || []).map((m) => ({
     memberId: m.id,
     state: m.state || {},
   }));
@@ -731,7 +739,7 @@ const saveWeek = async () => {
     // refresh cache
     state.cache.set(`${state.teamId}:${state.isoWeek}`, {
       weekUpdatedAt: state.weekUpdatedAt,
-      members: state.members,
+      weekMembers: state.weekMembers,
       weekTasks: state.weekTasks,
       taskAttendance: state.taskAttendance,
     });
@@ -743,35 +751,21 @@ const saveWeek = async () => {
 };
 
 const loadRosterForEditing = async () => {
-  if (!state.teamId) {
-    await renderRosterList();
-    return;
-  }
-  const { status, payload } = await apiFetch(`/api/roster-get?teamId=${encodeURIComponent(state.teamId)}`);
+  // Always load the full universal roster, independent of selected team/week context.
+  const { status, payload } = await apiFetch(`/api/roster-get?teamId=all`);
   if (status !== 200 || !payload?.ok) {
     setToast("Failed to load roster");
     return;
   }
-  // Replace members list but preserve current week state fields if loaded
-  const roster = payload.members || [];
-  const byId = new Map((state.members || []).map((m) => [m.id, m]));
-  state.members = roster.map((m) => {
-    const existing = byId.get(m.id);
-    return {
-      ...m,
-      state: existing?.state || m.state || {},
-      roleplays: existing?.roleplays || [],
-    };
-  });
+  state.rosterMembers = payload.members || [];
   await renderRosterList();
-  renderRosterDisplay();
+  // Universal roster: no per-team roster summary to update.
 };
 
 const saveRoster = async () => {
   // Save roster changes (update existing only) - create uses roster-save via Add button.
   const updates = [];
-  (state.members || []).forEach((m) => {
-    // In a specific team view, allow moving a member to a different team (they will disappear after refresh).
+  (state.rosterMembers || []).forEach((m) => {
     updates.push(
       apiFetch(`/api/roster-update`, {
         method: "PATCH",
@@ -795,15 +789,14 @@ const saveRoster = async () => {
     setToast("Roster saved");
   }
 
-  // Reload to reflect team moves / ordering.
-  if (state.teamId === "all") {
-    await loadRosterForEditing();
-    await renderRosterList();
-    renderRosterDisplay();
-    return;
+  // Always reload the universal roster to reflect team moves / ordering.
+  await loadRosterForEditing();
+
+  // If a specific team is selected, refresh week data too so Weekly Execution matches assignments.
+  if (state.teamId && state.teamId !== "all") {
+    await loadWeekData(true);
   }
-  // reload week data to ensure we keep aligned members order
-  await loadWeekData(true);
+
   await renderRosterList();
 };
 
@@ -828,13 +821,15 @@ const addMember = async () => {
   elements.newMemberEmail.value = "";
   elements.newMemberPhone.value = "";
 
-  // If member added to current team, reload.
+  // Always refresh the universal roster.
+  await loadRosterForEditing();
+
+  // If the added member is on the currently selected team, refresh week context too.
   if (teamId === state.teamId) {
-    await loadRosterForEditing();
     await loadWeekData(true);
-  } else {
-    setToast("Member added");
   }
+
+  setToast("Member added");
 };
 
 const exportHistory = async (allTeams = false) => {
@@ -905,11 +900,6 @@ const bindEvents = () => {
 
   elements.memberFilter.addEventListener("input", () => renderMembersPanel());
 
-  elements.toggleRoster.addEventListener("click", async () => {
-    setRosterPanelOpen(!rosterPanelOpen);
-    if (rosterPanelOpen) await renderRosterList();
-  });
-
   elements.rosterFilter.addEventListener("input", () => renderRosterList());
   elements.saveRoster.addEventListener("click", saveRoster);
   elements.addMember.addEventListener("click", addMember);
@@ -935,7 +925,7 @@ const init = async () => {
   elements.isoWeek.textContent = state.isoWeek;
 
   // Default panels
-  setRosterPanelOpen(true);
+  setRosterPanelOpen();
   setMembersPanelOpen(false);
 
   bindEvents();
